@@ -1,16 +1,75 @@
+import { randomUUID } from 'node:crypto';
 import { NextRequest } from 'next/server';
-import { LLMClient, Config, HeaderUtils, ImageGenerationClient } from 'coze-coding-dev-sdk';
+import { eq } from 'drizzle-orm';
 import {
   SCRIPT_SYSTEM_PROMPT,
   IMAGE_PROMPT_SYSTEM_PROMPT,
   CAPTION_SYSTEM_PROMPT,
   STYLE_PROMPT_MAP,
 } from '@/lib/prompts';
+import { workflowRequestSchema } from '@/lib/workflow-schema';
+import { getCurrentUser } from '@/lib/auth/session';
+import { getDb } from '@/lib/db';
+import { workflowGroups, workflowRuns } from '@/lib/db/schema';
+import {
+  AIProviderError,
+  generateSeedreamImage,
+  getImageProviderConfig,
+  getTextProviderConfig,
+  streamDeepSeekChat,
+  type ImageProviderConfig,
+  type TextProviderConfig,
+} from '@/lib/ai/providers';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
 const encoder = new TextEncoder();
+
+type ExecutingStep = 'script' | 'image_prompt' | 'caption' | 'image' | 'workflow';
+
+const STEP_NAMES: Record<ExecutingStep, string> = {
+  script: '文案生成',
+  image_prompt: '生图提示词生成',
+  caption: '发布文案生成',
+  image: '图像生成',
+  workflow: '生成任务',
+};
+
+function getWorkflowErrorMessage(error: unknown, step: ExecutingStep) {
+  const rawMessage = error instanceof Error ? error.message : String(error || '');
+  const message = rawMessage.toLowerCase();
+
+  if (error instanceof AIProviderError) {
+    if (error.status === 401 || error.status === 403) {
+      return '模型服务认证失败，请检查 API Key 和模型服务地址';
+    }
+    if (error.status === 429 || error.status === 402) {
+      return '模型服务请求过于频繁或额度不足，请稍后重试并检查账户额度';
+    }
+    if (error.code === 'timeout') {
+      return `${STEP_NAMES[step]}响应超时，请稍后重试`;
+    }
+  }
+
+  if (/api key|unauthorized|authentication|credential|\b401\b|\b403\b/.test(message)) {
+    return '模型服务认证失败，请检查 API Key 和模型服务地址';
+  }
+  if (/timeout|timed out|abort/.test(message)) {
+    return `${STEP_NAMES[step]}响应超时，请稍后重试`;
+  }
+  if (/rate limit|too many requests|quota|\b429\b/.test(message)) {
+    return '模型服务请求过于频繁或额度不足，请稍后重试并检查账户额度';
+  }
+  if (/content|moderation|safety|sensitive/.test(message)) {
+    return '输入内容可能触发安全审核，请调整主题或角色描述后重试';
+  }
+  if (/fetch|network|connect|socket|dns|enotfound|econn/.test(message)) {
+    return '无法连接模型服务，请检查网络和模型服务地址后重试';
+  }
+
+  return `${STEP_NAMES[step]}失败，请稍后重试`;
+}
 
 // 从模型流式输出中提取 JSON
 async function extractJSONFromStream(
@@ -52,6 +111,39 @@ function sendJSONEvent(
 }
 
 export async function POST(request: NextRequest) {
+  let user;
+  try {
+    user = await getCurrentUser();
+  } catch (error) {
+    console.error('Workflow auth error:', error);
+    return Response.json(
+      { error: 'service_unavailable', message: '登录服务暂不可用，请确认数据库已配置并完成迁移' },
+      { status: 503 },
+    );
+  }
+  if (!user) {
+    return Response.json({ error: 'unauthorized', message: '请先登录后再生成内容' }, { status: 401 });
+  }
+
+  let body: unknown;
+  try {
+    body = await request.json();
+  } catch {
+    return Response.json({ error: 'invalid_request', message: '请求体不是有效的 JSON' }, { status: 400 });
+  }
+  const parsed = workflowRequestSchema.safeParse(body);
+
+  if (!parsed.success) {
+    return Response.json(
+      {
+        error: 'invalid_request',
+        message: parsed.error.issues[0]?.message || '请求参数不正确',
+        issues: parsed.error.issues,
+      },
+      { status: 400 },
+    );
+  }
+
   const {
     mode = 'theme',
     series,
@@ -62,33 +154,92 @@ export async function POST(request: NextRequest) {
     imageStyle = 'children_watercolor',
     count = 1,
     includeImage = true,
-  } = await request.json();
-  const customHeaders = HeaderUtils.extractForwardHeaders(request.headers);
+  } = parsed.data;
   const totalCount = Math.min(Math.max(1, Number(count) || 1), 6);
 
-  const config = new Config();
-  const llmClient = new LLMClient(config, customHeaders);
-  const imageClient = new ImageGenerationClient(config, customHeaders);
+  let textProvider: TextProviderConfig;
+  let imageProvider: ImageProviderConfig | null = null;
+  try {
+    textProvider = getTextProviderConfig();
+    if (includeImage) imageProvider = getImageProviderConfig();
+  } catch (error) {
+    console.error('Workflow model configuration error:', error);
+    const isImageProvider = error instanceof AIProviderError && error.provider === 'seedream';
+    return Response.json(
+      {
+        error: 'model_not_configured',
+        message: isImageProvider
+          ? 'Seedream 图片服务尚未配置，请设置 ARK_API_KEY，或关闭“生成配图”后继续'
+          : 'DeepSeek 文本服务尚未配置，请在 .env.local 中设置 DEEPSEEK_API_KEY',
+      },
+      { status: 503 },
+    );
+  }
+
+  const db = getDb();
+  const runId = randomUUID();
+  const groupIds = Array.from({ length: totalCount }, () => randomUUID());
+
+  try {
+    await db.transaction(async (tx) => {
+      await tx.insert(workflowRuns).values({
+        id: runId,
+        userId: user.id,
+        status: 'running',
+        mode,
+        series,
+        topic,
+        mainObject,
+        character,
+        targetAge,
+        imageStyle,
+        requestedCount: totalCount,
+        includeImage,
+      });
+      await tx.insert(workflowGroups).values(
+        groupIds.map((id, groupIndex) => ({
+          id,
+          runId,
+          groupIndex,
+          status: 'running',
+        })),
+      );
+    });
+  } catch (error) {
+    console.error('Workflow persistence setup error:', error);
+    return Response.json(
+      { error: 'service_unavailable', message: '无法创建生成任务，请确认数据库连接正常' },
+      { status: 503 },
+    );
+  }
 
   const responseStream = new TransformStream({
     start(controller) {
       // 立即发送连接成功
-      sendJSONEvent(controller, 'connected', { status: 'ok', total_groups: totalCount });
+      sendJSONEvent(controller, 'connected', {
+        status: 'ok',
+        total_groups: totalCount,
+        run_id: runId,
+      });
 
       // 主流程
       (async () => {
+        let activeStep: ExecutingStep = 'workflow';
         try {
+          let runHasError = false;
           for (let groupIdx = 0; groupIdx < totalCount; groupIdx++) {
+            let groupHasError = false;
             sendJSONEvent(controller, 'group_start', {
               index: groupIdx,
               total: totalCount,
             });
 
             // ========== 步骤1：文案生成 ==========
+            activeStep = 'script';
             sendJSONEvent(controller, 'step_start', {
               step: 'script',
               name: '文案生成',
-              model: 'deepseek-v3',
+              model: textProvider.model,
             });
 
             const scriptMessages = [
@@ -136,8 +287,7 @@ export async function POST(request: NextRequest) {
             ];
 
             let scriptText = '';
-            const scriptStream = llmClient.stream(scriptMessages, {
-              model: 'deepseek-v3-2-251201',
+            const scriptStream = streamDeepSeekChat(textProvider, scriptMessages, {
               temperature: 0.8 + groupIdx * 0.05,
             });
 
@@ -157,13 +307,16 @@ export async function POST(request: NextRequest) {
             );
 
             let scriptData: Record<string, unknown> = {};
+            let scriptParseError = '';
             try {
               scriptData = JSON.parse(scriptJsonStr);
+              if (!Array.isArray(scriptData.sentences) || scriptData.sentences.length === 0) {
+                throw new Error('Missing sentences');
+              }
             } catch (e) {
-              sendJSONEvent(controller, 'error', {
-                step: 'script',
-                message: '文案解析失败，原始内容已输出',
-              });
+              groupHasError = true;
+              runHasError = true;
+              scriptParseError = '模型返回的文案格式不正确，已保留原始内容';
               scriptData = { raw: scriptJsonStr };
             }
 
@@ -171,12 +324,25 @@ export async function POST(request: NextRequest) {
               step: 'script',
               data: scriptData,
             });
+            if (scriptParseError) {
+              sendJSONEvent(controller, 'error', {
+                step: 'script',
+                code: 'invalid_model_response',
+                message: scriptParseError,
+                recoverable: true,
+              });
+            }
+            await db
+              .update(workflowGroups)
+              .set({ scriptData, updatedAt: new Date() })
+              .where(eq(workflowGroups.id, groupIds[groupIdx]));
 
             // ========== 步骤2：分镜提示词 ==========
+            activeStep = 'image_prompt';
             sendJSONEvent(controller, 'step_start', {
               step: 'image_prompt',
               name: '生图提示词',
-              model: 'deepseek-v3',
+              model: textProvider.model,
             });
 
             const promptMessages = [
@@ -200,8 +366,7 @@ ${STYLE_PROMPT_MAP[imageStyle] || STYLE_PROMPT_MAP.children_watercolor}`,
             ];
 
             let promptText = '';
-            const promptStream = llmClient.stream(promptMessages, {
-              model: 'deepseek-v3-2-251201',
+            const promptStream = streamDeepSeekChat(textProvider, promptMessages, {
               temperature: 0.7,
             });
 
@@ -221,14 +386,17 @@ ${STYLE_PROMPT_MAP[imageStyle] || STYLE_PROMPT_MAP.children_watercolor}`,
 
             let promptData: Record<string, unknown> = {};
             let imagePrompt = '';
+            let promptParseError = '';
             try {
               promptData = JSON.parse(promptJsonStr);
               imagePrompt = (promptData.image_prompt as string) || '';
+              if (!imagePrompt.trim()) {
+                throw new Error('Missing image_prompt');
+              }
             } catch (e) {
-              sendJSONEvent(controller, 'error', {
-                step: 'image_prompt',
-                message: '提示词解析失败',
-              });
+              groupHasError = true;
+              runHasError = true;
+              promptParseError = '模型返回的生图提示词格式不正确，已保留原始内容';
               imagePrompt = promptText;
             }
 
@@ -236,12 +404,25 @@ ${STYLE_PROMPT_MAP[imageStyle] || STYLE_PROMPT_MAP.children_watercolor}`,
               step: 'image_prompt',
               data: promptData,
             });
+            if (promptParseError) {
+              sendJSONEvent(controller, 'error', {
+                step: 'image_prompt',
+                code: 'invalid_model_response',
+                message: promptParseError,
+                recoverable: true,
+              });
+            }
+            await db
+              .update(workflowGroups)
+              .set({ promptData, updatedAt: new Date() })
+              .where(eq(workflowGroups.id, groupIds[groupIdx]));
 
             // ========== 步骤3：发布文案 ==========
+            activeStep = 'caption';
             sendJSONEvent(controller, 'step_start', {
               step: 'caption',
               name: '发布文案',
-              model: 'deepseek-v3',
+              model: textProvider.model,
             });
 
             const captionMessages = [
@@ -259,8 +440,7 @@ ${JSON.stringify((scriptData.vocabulary as unknown[] | undefined) || [])}
             ];
 
             let captionText = '';
-            const captionStream = llmClient.stream(captionMessages, {
-              model: 'deepseek-v3-2-251201',
+            const captionStream = streamDeepSeekChat(textProvider, captionMessages, {
               temperature: 0.8,
             });
 
@@ -279,9 +459,16 @@ ${JSON.stringify((scriptData.vocabulary as unknown[] | undefined) || [])}
             );
 
             let captionData: Record<string, unknown> = {};
+            let captionParseError = '';
             try {
               captionData = JSON.parse(captionJsonStr);
+              if (!captionData.douyin || !captionData.xiaohongshu) {
+                throw new Error('Missing platform captions');
+              }
             } catch (e) {
+              groupHasError = true;
+              runHasError = true;
+              captionParseError = '模型返回的发布文案格式不正确，已保留原始内容';
               captionData = { raw: captionJsonStr };
             }
 
@@ -289,56 +476,98 @@ ${JSON.stringify((scriptData.vocabulary as unknown[] | undefined) || [])}
               step: 'caption',
               data: captionData,
             });
+            if (captionParseError) {
+              sendJSONEvent(controller, 'error', {
+                step: 'caption',
+                code: 'invalid_model_response',
+                message: captionParseError,
+                recoverable: true,
+              });
+            }
+            await db
+              .update(workflowGroups)
+              .set({ captionData, updatedAt: new Date() })
+              .where(eq(workflowGroups.id, groupIds[groupIdx]));
 
             // ========== 步骤4：图像生成（可选） ==========
-            if (includeImage && imagePrompt) {
+            if (includeImage && imagePrompt && imageProvider) {
+              activeStep = 'image';
               sendJSONEvent(controller, 'step_start', {
                 step: 'image',
                 name: '图像生成',
-                model: 'seedream-5.0',
+                model: imageProvider.model,
               });
 
               try {
                 // 9:16 竖屏，使用 1440x2560
-                const imageResponse = await imageClient.generate({
+                const imageUrls = await generateSeedreamImage(imageProvider, {
                   prompt: imagePrompt,
-                  model: 'doubao-seedream-5-0-260128',
                   size: '1440x2560', // 9:16 竖屏
                 });
 
-                const helper = imageClient.getResponseHelper(imageResponse);
-
-                if (helper.success && helper.imageUrls.length > 0) {
-                  sendJSONEvent(controller, 'step_complete', {
-                    step: 'image',
-                    data: {
-                      image_url: helper.imageUrls[0],
-                      image_urls: helper.imageUrls,
-                    },
-                  });
-                } else {
-                  sendJSONEvent(controller, 'error', {
-                    step: 'image',
-                    message: helper.errorMessages.join(', ') || '图像生成失败',
-                  });
-                }
+                await db
+                  .update(workflowGroups)
+                  .set({
+                    imageUrl: imageUrls[0],
+                    imageUrls,
+                    updatedAt: new Date(),
+                  })
+                  .where(eq(workflowGroups.id, groupIds[groupIdx]));
+                sendJSONEvent(controller, 'step_complete', {
+                  step: 'image',
+                  data: {
+                    image_url: imageUrls[0],
+                    image_urls: imageUrls,
+                  },
+                });
               } catch (imgError) {
+                groupHasError = true;
+                runHasError = true;
                 sendJSONEvent(controller, 'error', {
                   step: 'image',
-                  message: imgError instanceof Error ? imgError.message : '图像生成异常',
+                  code: 'image_generation_failed',
+                  message: getWorkflowErrorMessage(imgError, 'image'),
+                  recoverable: true,
                 });
               }
             }
+
+            await db
+              .update(workflowGroups)
+              .set({ status: groupHasError ? 'partial' : 'completed', updatedAt: new Date() })
+              .where(eq(workflowGroups.id, groupIds[groupIdx]));
           }
 
           // ========== 完成 ==========
-          sendJSONEvent(controller, 'done', { status: 'complete' });
+          activeStep = 'workflow';
+          await db
+            .update(workflowRuns)
+            .set({
+              status: runHasError ? 'partial' : 'completed',
+              completedAt: new Date(),
+            })
+            .where(eq(workflowRuns.id, runId));
+          sendJSONEvent(controller, 'done', { status: runHasError ? 'partial' : 'complete' });
           controller.terminate();
         } catch (error) {
           console.error('Workflow error:', error);
+          try {
+            await db
+              .update(workflowRuns)
+              .set({
+                status: 'failed',
+                errorMessage: error instanceof Error ? error.message : '工作流执行失败',
+                completedAt: new Date(),
+              })
+              .where(eq(workflowRuns.id, runId));
+          } catch (persistenceError) {
+            console.error('Workflow failure persistence error:', persistenceError);
+          }
           sendJSONEvent(controller, 'error', {
-            step: 'workflow',
-            message: error instanceof Error ? error.message : '工作流执行失败',
+            step: activeStep,
+            code: 'workflow_failed',
+            message: getWorkflowErrorMessage(error, activeStep),
+            recoverable: false,
           });
           controller.terminate();
         }

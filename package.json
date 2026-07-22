@@ -8,6 +8,8 @@
     "preinstall": "npx only-allow pnpm",
     "lint": "eslint",
     "lint:build": "eslint . --quiet",
+    "db:migrate": "tsx scripts/migrate.ts",
+    "staff:create": "tsx scripts/create-staff.ts",
     "start": "node dist/server.js",
     "ts-check": "tsc -p tsconfig.json",
     "validate": "pnpm run --parallel '/^(ts-check|lint:build)$/'"
@@ -78,6 +80,7 @@
     "@types/pg": "^8.16.0",
     "@types/react": "^19",
     "@types/react-dom": "^19",
+    "@unrs/resolver-binding-win32-x64-msvc": "1.11.1",
     "eslint": "^9",
     "eslint-config-next": "16.1.1",
     "only-allow": "^1.2.2",

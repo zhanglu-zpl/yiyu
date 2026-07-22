@@ -1,7 +1,7 @@
 'use client';
 
 import { useState, useCallback, useRef, useEffect, useMemo } from 'react';
-import { Sparkles, BookOpen, Palette, Image, Share2, Play, Loader2, Copy, Check, Lightbulb, ChevronRight } from 'lucide-react';
+import { Sparkles, BookOpen, Palette, Image, Share2, Play, Loader2, Copy, Check, Lightbulb, ChevronRight, History, LogOut, UserRound, AlertCircle, RotateCcw } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -9,82 +9,42 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { ScrollArea } from '@/components/ui/scroll-area';
+import { runWorkflowStream, WorkflowRequestError, WorkflowStreamError } from '@/lib/workflow-client';
+import { AuthScreen } from '@/components/auth-screen';
+import { WorkflowHistory, type WorkflowHistoryRun } from '@/components/workflow-history';
+import { AGE_OPTIONS, CHARACTER_HINT, SERIES_OPTIONS, STYLE_OPTIONS, WORKFLOW_LIMITS } from '@/lib/workflow-options';
+import type { AuthUser } from '@/lib/auth/types';
+import type {
+  CaptionData,
+  ImagePromptData,
+  ScriptData,
+  ScriptSentence,
+  VocabularyItem,
+  WorkflowGroupResult,
+  WorkflowMode,
+  WorkflowStepKey,
+  WorkflowStepStatus,
+} from '@/lib/workflow-types';
 
 interface WorkflowStep {
-  key: string;
+  key: Exclude<WorkflowStepKey, 'workflow'>;
   name: string;
   icon: React.ReactNode;
-  status: 'pending' | 'running' | 'done' | 'error';
+  status: WorkflowStepStatus;
 }
 
-interface ScriptSentence {
-  index: number;
-  english: string;
-  chinese: string;
-  focus: string;
+interface WorkflowFailure {
+  step: WorkflowStepKey;
+  message: string;
 }
 
-interface VocabularyItem {
-  word: string;
-  meaning: string;
-}
-
-const SERIES_OPTIONS = [
-  // 基础认知类
-  { value: '颜色篇', label: '颜色篇 Colors', default: '绿色 Green', object: '苹果', character: '松鼠' },
-  { value: '形状篇', label: '形状篇 Shapes', default: '圆形 Circle', object: '皮球', character: '小熊' },
-  { value: '数字篇', label: '数字篇 Numbers', default: '数字一 One', object: '气球', character: '小鸟' },
-  { value: '字母篇', label: '字母篇 ABC', default: '字母A A', object: '苹果', character: '蚂蚁' },
-  { value: '反义词篇', label: '反义词 Opposites', default: '大与小 Big & Small', object: '大象', character: '蚂蚁' },
-  // 自然生物类
-  { value: '动物篇', label: '动物篇 Animals', default: '小猫 Cat', object: '猫', character: '蝴蝶' },
-  { value: '海洋动物篇', label: '海洋动物 Sea Animals', default: '小丑鱼 Fish', object: '小丑鱼', character: '海龟' },
-  { value: '昆虫篇', label: '昆虫篇 Insects', default: '蝴蝶 Butterfly', object: '花朵', character: '蝴蝶' },
-  { value: '鸟类篇', label: '鸟类 Birds', default: '小鸟 Bird', object: '鸟巢', character: '小鸟' },
-  { value: '恐龙篇', label: '恐龙篇 Dinosaurs', default: '霸王龙 T-Rex', object: '火山', character: '霸王龙' },
-  // 食物类
-  { value: '水果篇', label: '水果篇 Fruits', default: '香蕉 Banana', object: '香蕉', character: '猴子' },
-  { value: '蔬菜篇', label: '蔬菜篇 Vegetables', default: '胡萝卜 Carrot', object: '胡萝卜', character: '兔子' },
-  { value: '食物篇', label: '食物篇 Food', default: '蛋糕 Cake', object: '蛋糕', character: '小熊' },
-  { value: '饮品篇', label: '饮品 Drinks', default: '牛奶 Milk', object: '牛奶', character: '小牛' },
-  // 日常生活类
-  { value: '交通工具篇', label: '交通工具 Vehicles', default: '小汽车 Car', object: '汽车', character: '兔子' },
-  { value: '身体部位篇', label: '身体部位 Body', default: '眼睛 Eyes', object: '脸蛋', character: '小女孩' },
-  { value: '衣服篇', label: '衣服 Clothes', default: 'T恤 T-shirt', object: 'T恤', character: '小熊' },
-  { value: '家具篇', label: '家具家具 Home', default: '椅子 Chair', object: '椅子', character: '小猫' },
-  { value: '玩具篇', label: '玩具篇 Toys', default: '积木 Blocks', object: '积木', character: '小男孩' },
-  // 自然场景类
-  { value: '天气篇', label: '天气篇 Weather', default: '晴天 Sunny', object: '太阳', character: '小兔子' },
-  { value: '季节篇', label: '季节篇 Seasons', default: '春天 Spring', object: '花朵', character: '蝴蝶' },
-  { value: '植物篇', label: '植物篇 Plants', default: '向日葵 Sunflower', object: '向日葵', character: '小蜜蜂' },
-  { value: '太空篇', label: '太空 Space', default: '月亮 Moon', object: '火箭', character: '宇航员' },
-  // 进阶主题
-  { value: '职业篇', label: '职业 Jobs', default: '医生 Doctor', object: '听诊器', character: '医生' },
-  { value: '运动篇', label: '运动 Sports', default: '足球 Soccer', object: '足球', character: '小男孩' },
-  { value: '乐器篇', label: '乐器 Musical', default: '钢琴 Piano', object: '钢琴', character: '小女孩' },
-  { value: '节日篇', label: '节日 Festivals', default: '圣诞节 Christmas', object: '圣诞树', character: '雪人' },
-];
-
-const AGE_OPTIONS = [
-  { value: '3-6岁', label: '3-6岁 幼儿启蒙' },
-  { value: '6-9岁', label: '6-9岁 小学低段' },
-  { value: '9-12岁', label: '9-12岁 小学高段' },
-  { value: '12-15岁', label: '12-15岁 初中阶段' },
-];
-
-const STYLE_OPTIONS = [
-  { value: 'children_watercolor', label: '儿童绘本水彩', description: '柔和水彩质感，马卡龙色调' },
-  { value: 'cute_3d', label: '可爱3D卡通', description: '圆润Q萌，皮克斯风格' },
-  { value: 'flat_illustration', label: '扁平插画', description: '简约干净，现代扁平风' },
-  { value: 'anime_manga', label: '日系动漫', description: '清新唯美，动漫风格' },
-  { value: 'realistic_photo', label: '写实摄影风', description: '真实质感，高清照片' },
-  { value: 'chinese_painting', label: '中国风水墨', description: '水墨韵味，国风意境' },
-];
-
-const CHARACTER_HINT = '可选：人物（小女孩/宇航员/公主）、动物（小猫/恐龙/兔子）、物品（机器人/精灵/魔法书）、植物（向日葵/精灵树/蘑菇）';
-const TOPIC_MAX_LENGTH = 20;
-const OBJECT_MAX_LENGTH = 8;
-const CHARACTER_MAX_LENGTH = 8;
+const WORKFLOW_STEP_NAMES: Record<WorkflowStepKey, string> = {
+  script: '文案生成',
+  image_prompt: '生图提示词',
+  caption: '发布文案',
+  image: '图像生成',
+  workflow: '生成任务',
+};
 
 // 带 IME 支持的输入Hook：解决拼音输入法合成中字符被截断的问题
 function useImeInput(initialValue: string, maxLength: number) {
@@ -139,66 +99,143 @@ function useImeInput(initialValue: string, maxLength: number) {
 }
 
 export default function HomePage() {
+  const [authStatus, setAuthStatus] = useState<'loading' | 'authenticated' | 'anonymous'>('loading');
+  const [authUser, setAuthUser] = useState<AuthUser | null>(null);
+  const [authServiceError, setAuthServiceError] = useState('');
+  const [historyOpen, setHistoryOpen] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    void fetch('/api/auth/me')
+      .then(async (response) => {
+        const data = await response.json();
+        if (cancelled) return;
+        if (response.ok) {
+          setAuthUser(data.user as AuthUser);
+          setAuthStatus('authenticated');
+          return;
+        }
+        if (response.status === 503) setAuthServiceError(data.message || '登录服务暂不可用');
+        setAuthStatus('anonymous');
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setAuthServiceError('无法连接登录服务');
+          setAuthStatus('anonymous');
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
   // 'theme' = 主题选择模式（按系列批量生成）；'custom' = 自定义主题模式
-  const [mode, setMode] = useState<'theme' | 'custom'>('theme');
+  const [mode, setMode] = useState<WorkflowMode>('theme');
   const [series, setSeries] = useState('水果篇');
   const [targetAge, setTargetAge] = useState('3-6岁');
   const [imageStyle, setImageStyle] = useState('children_watercolor');
   const [generateCount, setGenerateCount] = useState(1);
   const [isRunning, setIsRunning] = useState(false);
+  const [workflowFailure, setWorkflowFailure] = useState<WorkflowFailure | null>(null);
   const [currentGroupIndex, setCurrentGroupIndex] = useState(0);
   const [copied, setCopied] = useState<string | null>(null);
 
   // 带 IME 支持的输入框，解决拼音输入法截断问题
-  const topicInput = useImeInput('', TOPIC_MAX_LENGTH);
-  const objectInput = useImeInput('', OBJECT_MAX_LENGTH);
-  const characterInput = useImeInput('', CHARACTER_MAX_LENGTH);
+  const topicInput = useImeInput('', WORKFLOW_LIMITS.topicMaxLength);
+  const objectInput = useImeInput('', WORKFLOW_LIMITS.objectMaxLength);
+  const characterInput = useImeInput('', WORKFLOW_LIMITS.characterMaxLength);
 
   const [includeImage, setIncludeImage] = useState(true);
 
-  // ========== 本地存储：加载用户配置 ==========
+  // ========== 服务端存储：加载用户配置，并迁移旧版本地配置 ==========
   const [hydrated, setHydrated] = useState(false);
   useEffect(() => {
-    try {
-      const saved = localStorage.getItem('yiyu_config');
-      if (saved) {
-        const cfg = JSON.parse(saved);
-        if (cfg.mode) setMode(cfg.mode);
-        if (cfg.series) setSeries(cfg.series);
-        if (cfg.targetAge) setTargetAge(cfg.targetAge);
-        if (cfg.imageStyle) setImageStyle(cfg.imageStyle);
-        if (typeof cfg.generateCount === 'number') setGenerateCount(cfg.generateCount);
-        if (typeof cfg.includeImage === 'boolean') setIncludeImage(cfg.includeImage);
-        if (cfg.objectValue !== undefined) objectInput.setValue(cfg.objectValue);
-        if (cfg.characterValue !== undefined) characterInput.setValue(cfg.characterValue);
-        if (cfg.topicValue !== undefined) topicInput.setValue(cfg.topicValue);
-      }
-    } catch {
-      // 忽略读取错误
+    if (authStatus !== 'authenticated' || !authUser) {
+      setHydrated(false);
+      return;
     }
-    setHydrated(true);
-  }, []);
 
-  // 自动保存配置
+    let cancelled = false;
+    const loadSettings = async () => {
+      try {
+        const response = await fetch('/api/settings');
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.message || '设置加载失败');
+
+        let cfg = data.settings;
+        const legacy = localStorage.getItem('yiyu_config');
+        const migrationKey = `yiyu_config_migrated_${authUser.id}`;
+        if (legacy && !localStorage.getItem(migrationKey)) {
+          const oldConfig = JSON.parse(legacy);
+          cfg = {
+            mode: oldConfig.mode || cfg?.mode || 'theme',
+            series: oldConfig.series || cfg?.series || '水果篇',
+            targetAge: oldConfig.targetAge || cfg?.targetAge || '3-6岁',
+            imageStyle: oldConfig.imageStyle || cfg?.imageStyle || 'children_watercolor',
+            generateCount: oldConfig.generateCount || cfg?.generateCount || 1,
+            includeImage: typeof oldConfig.includeImage === 'boolean' ? oldConfig.includeImage : true,
+            mainObject: oldConfig.objectValue || '',
+            character: oldConfig.characterValue || '',
+            topic: oldConfig.topicValue || '',
+          };
+          const migrationResponse = await fetch('/api/settings', {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(cfg),
+          });
+          if (migrationResponse.ok) {
+            localStorage.setItem(migrationKey, '1');
+            localStorage.removeItem('yiyu_config');
+          }
+        }
+
+        if (!cancelled && cfg) {
+          if (cfg.mode) setMode(cfg.mode);
+          if (cfg.series) setSeries(cfg.series);
+          if (cfg.targetAge) setTargetAge(cfg.targetAge);
+          if (cfg.imageStyle) setImageStyle(cfg.imageStyle);
+          if (typeof cfg.generateCount === 'number') setGenerateCount(cfg.generateCount);
+          if (typeof cfg.includeImage === 'boolean') setIncludeImage(cfg.includeImage);
+          objectInput.setValue(cfg.mainObject || '');
+          characterInput.setValue(cfg.character || '');
+          topicInput.setValue(cfg.topic || '');
+        }
+      } catch (error) {
+        console.error('Settings load error:', error);
+      } finally {
+        if (!cancelled) setHydrated(true);
+      }
+    };
+
+    void loadSettings();
+    return () => {
+      cancelled = true;
+    };
+  }, [authStatus, authUser]);
+
+  // 自动保存配置到当前账号
   useEffect(() => {
-    if (!hydrated) return;
-    try {
-      localStorage.setItem('yiyu_config', JSON.stringify({
-        mode,
-        series,
-        targetAge,
-        imageStyle,
-        generateCount,
-        includeImage,
-        objectValue: objectInput.value,
-        characterValue: characterInput.value,
-        topicValue: topicInput.value,
-      }));
-    } catch {
-      // 忽略存储错误
-    }
+    if (!hydrated || authStatus !== 'authenticated') return;
+    const timeout = window.setTimeout(() => {
+      void fetch('/api/settings', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          mode,
+          series,
+          targetAge,
+          imageStyle,
+          generateCount,
+          includeImage,
+          mainObject: objectInput.value,
+          character: characterInput.value,
+          topic: topicInput.value,
+        }),
+      });
+    }, 500);
+    return () => window.clearTimeout(timeout);
   }, [mode, series, targetAge, imageStyle, generateCount, includeImage,
-      objectInput.value, characterInput.value, topicInput.value, hydrated]);
+      objectInput.value, characterInput.value, topicInput.value, hydrated, authStatus]);
 
   const baseSteps: WorkflowStep[] = [
     { key: 'script', name: '文案生成', icon: <BookOpen className="w-4 h-4" />, status: 'pending' },
@@ -207,7 +244,7 @@ export default function HomePage() {
   ];
   const imageStep: WorkflowStep = { key: 'image', name: '图像生成', icon: <Image className="w-4 h-4" />, status: 'pending' };
 
-  const [stepStatusMap, setStepStatusMap] = useState<Record<string, WorkflowStep['status']>>({
+  const [stepStatusMap, setStepStatusMap] = useState<Record<Exclude<WorkflowStepKey, 'workflow'>, WorkflowStepStatus>>({
     script: 'pending',
     image_prompt: 'pending',
     image: 'pending',
@@ -225,18 +262,7 @@ export default function HomePage() {
     setStepStatusMap(prev => ({ ...prev, image: 'pending' }));
   }, [includeImage]);
 
-  const [groups, setGroups] = useState<Array<{
-    scriptText: string;
-    scriptData: { story_title?: string; sentences: ScriptSentence[]; vocabulary: VocabularyItem[] } | null;
-    promptText: string;
-    promptData: { image_prompt: string; scene_description: string; main_color: string } | null;
-    imageUrl: string;
-    captionText: string;
-    captionData: {
-      douyin: { title: string; content: string; tags: string[] };
-      xiaohongshu: { title: string; content: string; tags: string[] };
-    } | null;
-  }>>([]);
+  const [groups, setGroups] = useState<WorkflowGroupResult[]>([]);
 
   const currentGroup = groups[currentGroupIndex] || null;
 
@@ -246,7 +272,7 @@ export default function HomePage() {
     setSeries(value);
   };
 
-  const handleModeChange = (newMode: 'theme' | 'custom') => {
+  const handleModeChange = (newMode: WorkflowMode) => {
     setMode(newMode);
   };
 
@@ -259,9 +285,11 @@ export default function HomePage() {
     });
     setGroups([]);
     setCurrentGroupIndex(0);
+    setWorkflowFailure(null);
   };
 
-  const updateStepStatus = (key: string, status: WorkflowStep['status']) => {
+  const updateStepStatus = (key: WorkflowStepKey, status: WorkflowStepStatus) => {
+    if (key === 'workflow') return;
     setStepStatusMap(prev => ({ ...prev, [key]: status }));
   };
 
@@ -341,7 +369,7 @@ export default function HomePage() {
     resetResults();
 
     // 初始化N组空白结果
-    const initialGroups = Array.from({ length: generateCount }, () => ({
+    const initialGroups: WorkflowGroupResult[] = Array.from({ length: generateCount }, () => ({
       scriptText: '',
       scriptData: null,
       promptText: '',
@@ -361,10 +389,10 @@ export default function HomePage() {
     };
 
     try {
-      const response = await fetch('/api/workflow', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
+      let groupIdx = 0;
+
+      await runWorkflowStream(
+        {
           mode,
           series,
           topic: topicInput.value,
@@ -374,80 +402,37 @@ export default function HomePage() {
           imageStyle,
           count: generateCount,
           includeImage,
-        }),
-      });
-
-      if (!response.ok) {
-        throw new Error('请求失败');
-      }
-
-      const reader = response.body?.getReader();
-      if (!reader) throw new Error('无法读取响应');
-
-      const decoder = new TextDecoder();
-      let buffer = '';
-      let groupIdx = 0;
-
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-
-        buffer += decoder.decode(value, { stream: true });
-        const events = buffer.split('\n\n');
-        buffer = events.pop() || '';
-
-        for (const eventStr of events) {
-          if (!eventStr.trim()) continue;
-
-          const lines = eventStr.split('\n');
-          let event = '';
-          let data = '';
-
-          for (const line of lines) {
-            if (line.startsWith('event: ')) {
-              event = line.slice(7);
-            } else if (line.startsWith('data: ')) {
-              data += line.slice(6);
-            }
-          }
-
-          if (!event) continue;
-
-          switch (event) {
+        },
+        (streamEvent) => {
+          switch (streamEvent.event) {
             case 'group_start': {
-              const groupData = JSON.parse(data) as { index: number };
-              groupIdx = groupData.index;
+              groupIdx = streamEvent.data.index;
               setCurrentGroupIndex(groupIdx);
               break;
             }
             case 'step_start': {
-              const stepData = JSON.parse(data) as { step: string };
-              updateStepStatus(stepData.step, 'running');
+              updateStepStatus(streamEvent.data.step, 'running');
               break;
             }
             case 'step_complete': {
-              const stepData = JSON.parse(data) as {
-                step: string;
-                data: Record<string, unknown>;
-              };
-              updateStepStatus(stepData.step, 'done');
+              updateStepStatus(streamEvent.data.step, 'done');
 
-              if (stepData.step === 'script') {
-                updateGroup(groupIdx, { scriptData: stepData.data as any });
-              } else if (stepData.step === 'image_prompt') {
-                updateGroup(groupIdx, { promptData: stepData.data as any });
-              } else if (stepData.step === 'image') {
-                const imgData = stepData.data as { image_url: string };
+              if (streamEvent.data.step === 'script') {
+                updateGroup(groupIdx, { scriptData: streamEvent.data.data as unknown as ScriptData });
+              } else if (streamEvent.data.step === 'image_prompt') {
+                updateGroup(groupIdx, { promptData: streamEvent.data.data as unknown as ImagePromptData });
+              } else if (streamEvent.data.step === 'image') {
+                const imgData = streamEvent.data.data as { image_url: string };
                 updateGroup(groupIdx, { imageUrl: imgData.image_url });
-              } else if (stepData.step === 'caption') {
-                updateGroup(groupIdx, { captionData: stepData.data as any });
+              } else if (streamEvent.data.step === 'caption') {
+                updateGroup(groupIdx, { captionData: streamEvent.data.data as unknown as CaptionData });
               }
               break;
             }
             case 'script_delta': {
               setGroups((prev) => {
                 const next = [...prev];
-                next[groupIdx] = { ...next[groupIdx], scriptText: next[groupIdx].scriptText + data };
+                next[groupIdx] = { ...next[groupIdx], scriptText: next[groupIdx].scriptText + streamEvent.data };
                 return next;
               });
               break;
@@ -455,7 +440,7 @@ export default function HomePage() {
             case 'prompt_delta': {
               setGroups((prev) => {
                 const next = [...prev];
-                next[groupIdx] = { ...next[groupIdx], promptText: next[groupIdx].promptText + data };
+                next[groupIdx] = { ...next[groupIdx], promptText: next[groupIdx].promptText + streamEvent.data };
                 return next;
               });
               break;
@@ -463,28 +448,49 @@ export default function HomePage() {
             case 'caption_delta': {
               setGroups((prev) => {
                 const next = [...prev];
-                next[groupIdx] = { ...next[groupIdx], captionText: next[groupIdx].captionText + data };
+                next[groupIdx] = { ...next[groupIdx], captionText: next[groupIdx].captionText + streamEvent.data };
                 return next;
               });
               break;
             }
             case 'error': {
-              const errData = JSON.parse(data) as { step: string; message: string };
-              updateStepStatus(errData.step, 'error');
+              updateStepStatus(streamEvent.data.step, 'error');
+              setWorkflowFailure({
+                step: streamEvent.data.step,
+                message: streamEvent.data.message,
+              });
               break;
             }
             case 'done': {
-              setIsRunning(false);
               break;
             }
           }
-        }
-      }
+        },
+      );
     } catch (err) {
       console.error('Workflow error:', err);
+      if (err instanceof WorkflowRequestError && err.status === 401) {
+        setAuthUser(null);
+        setAuthStatus('anonymous');
+      } else {
+        const step = err instanceof WorkflowStreamError ? err.step : 'workflow';
+        setWorkflowFailure({
+          step,
+          message: err instanceof Error ? err.message : '生成失败，请稍后重试',
+        });
+        setStepStatusMap((prev) => {
+          const next = { ...prev };
+          for (const key of Object.keys(next) as Array<keyof typeof next>) {
+            if (next[key] === 'running') next[key] = 'error';
+          }
+          if (step !== 'workflow') next[step] = 'error';
+          return next;
+        });
+      }
+    } finally {
       setIsRunning(false);
     }
-  }, [isRunning, series, targetAge, imageStyle, generateCount, topicInput.value, objectInput.value, characterInput.value]);
+  }, [isRunning, mode, series, targetAge, imageStyle, generateCount, includeImage, topicInput.value, objectInput.value, characterInput.value]);
 
   useEffect(() => {
     if (scrollRef.current) {
@@ -492,43 +498,124 @@ export default function HomePage() {
     }
   }, [groups, currentGroupIndex]);
 
+  const handleAuthenticated = (user: AuthUser) => {
+    setAuthUser(user);
+    setAuthServiceError('');
+    setHydrated(false);
+    setAuthStatus('authenticated');
+  };
+
+  const handleLogout = async () => {
+    await fetch('/api/auth/logout', { method: 'POST' });
+    setAuthUser(null);
+    setHydrated(false);
+    setGroups([]);
+    setAuthStatus('anonymous');
+  };
+
+  const handleLoadHistory = (run: WorkflowHistoryRun) => {
+    setMode(run.mode);
+    if (run.series) setSeries(run.series);
+    setTargetAge(run.targetAge);
+    setImageStyle(run.imageStyle);
+    setGenerateCount(run.requestedCount);
+    setIncludeImage(run.includeImage);
+    objectInput.setValue(run.mainObject);
+    characterInput.setValue(run.character);
+    topicInput.setValue(run.topic);
+    setGroups(
+      run.groups.map((group) => ({
+        scriptText: '',
+        scriptData: group.scriptData,
+        promptText: '',
+        promptData: group.promptData,
+        imageUrl: group.imageUrl,
+        captionText: '',
+        captionData: group.captionData,
+      })),
+    );
+    setCurrentGroupIndex(0);
+    setStepStatusMap({
+      script: run.groups.some((group) => group.scriptData) ? 'done' : 'pending',
+      image_prompt: run.groups.some((group) => group.promptData) ? 'done' : 'pending',
+      caption: run.groups.some((group) => group.captionData) ? 'done' : 'pending',
+      image: run.groups.some((group) => group.imageUrl) ? 'done' : 'pending',
+    });
+  };
+
+  if (authStatus === 'loading') {
+    return (
+      <main className="flex min-h-screen items-center justify-center bg-[#fffdfd] text-[#756d82]">
+        <Loader2 className="mr-2 h-5 w-5 animate-spin text-[#8166bf]" />
+        正在恢复登录状态
+      </main>
+    );
+  }
+
+  if (authStatus === 'anonymous' || !authUser) {
+    return <AuthScreen onAuthenticated={handleAuthenticated} serviceError={authServiceError} />;
+  }
+
   return (
-    <div className="min-h-screen bg-gradient-to-br from-amber-50 via-rose-50 to-violet-50">
-      {/* 顶部标题 */}
-      <header className="border-b border-amber-100/60 bg-white/60 backdrop-blur-sm sticky top-0 z-10">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 py-4">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-violet-400 to-pink-400 flex items-center justify-center shadow-lg shadow-violet-200">
-              <Sparkles className="w-5 h-5 text-white" />
+    <div className="min-h-screen text-[#40394d]">
+      <main className="mx-auto max-w-[1440px] px-3 py-3 sm:px-4 lg:px-5 lg:py-4">
+        <div className="mb-3 flex items-center justify-between gap-3 rounded-2xl border border-violet-100/70 bg-white/75 p-3 shadow-sm backdrop-blur-sm lg:hidden">
+          <div className="flex min-w-0 items-center gap-2">
+            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-violet-400 to-pink-400 shadow-lg shadow-violet-200">
+              <Sparkles className="h-4 w-4 text-white" />
             </div>
-            <div>
-              <h1 className="text-xl font-bold bg-gradient-to-r from-violet-600 to-pink-500 bg-clip-text text-transparent">
-                以渔视频/绘本素材生成工作流
+            <div className="min-w-0">
+              <h1 className="bg-gradient-to-r from-violet-600 to-pink-500 bg-clip-text text-lg font-bold text-transparent">
+                以渔素材生成
               </h1>
-              <p className="text-xs text-gray-500">输入主题，一键生成文案+配图+发布文案全套素材</p>
+              <p className="truncate text-xs text-gray-500">
+                {authUser.name}{authUser.role === 'staff' ? ' · 工作人员' : ''}
+              </p>
             </div>
           </div>
+          <div className="flex shrink-0 items-center gap-1">
+            <Button variant="ghost" size="icon" title="生成历史" aria-label="生成历史" onClick={() => setHistoryOpen(true)}>
+              <History className="h-4 w-4" />
+            </Button>
+            <Button variant="ghost" size="icon" title="退出登录" aria-label="退出登录" onClick={() => void handleLogout()}>
+              <LogOut className="h-4 w-4" />
+            </Button>
+          </div>
         </div>
-      </header>
 
-      <main className="max-w-7xl mx-auto px-4 sm:px-6 py-6">
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-[64px_minmax(0,4fr)_minmax(0,6fr)] lg:gap-4 xl:grid-cols-[68px_minmax(0,4fr)_minmax(0,6fr)]">
+          <aside className="hidden min-h-[calc(100vh-2rem)] flex-col items-center justify-between rounded-2xl border border-violet-100/70 bg-white/80 px-2 py-4 shadow-sm backdrop-blur-sm lg:flex">
+            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-gradient-to-br from-violet-400 to-pink-400 shadow-lg shadow-violet-200">
+              <Sparkles className="h-5 w-5 text-white" />
+            </div>
+            <div className="flex flex-1 items-center justify-center py-5">
+              <h1 className="bg-gradient-to-b from-violet-600 to-pink-500 bg-clip-text text-xl font-bold tracking-[0.28em] text-transparent [writing-mode:vertical-rl]">
+                以渔素材
+              </h1>
+            </div>
+            <div className="flex flex-col items-center gap-1">
+              <Button variant="ghost" size="icon" title={`当前账号：${authUser.name}${authUser.role === 'staff' ? '（工作人员）' : ''}`} aria-label={`当前账号：${authUser.name}`}>
+                <UserRound className="h-4 w-4" />
+              </Button>
+              <Button variant="ghost" size="icon" title="生成历史" aria-label="生成历史" onClick={() => setHistoryOpen(true)}>
+                <History className="h-4 w-4" />
+              </Button>
+              <Button variant="ghost" size="icon" title="退出登录" aria-label="退出登录" onClick={() => void handleLogout()}>
+                <LogOut className="h-4 w-4" />
+              </Button>
+            </div>
+          </aside>
+
           {/* 左侧：输入表单 */}
-          <div className="lg:col-span-4 space-y-4">
-            <Card className="border-amber-100/60 bg-white/80 backdrop-blur-sm shadow-sm">
-              <CardHeader className="pb-3">
-                <CardTitle className="text-base font-semibold text-gray-800 flex items-center gap-2">
-                  <span className="w-1.5 h-5 rounded-full bg-gradient-to-b from-violet-400 to-pink-400" />
-                  输入参数
-                </CardTitle>
-              </CardHeader>
-              <CardContent className="space-y-4">
+          <div className="space-y-3 lg:col-start-2">
+            <Card className="border-violet-100/70 bg-white/85 shadow-sm">
+              <CardContent className="space-y-2.5 p-3 lg:p-3.5">
                 {/* 模式切换 */}
-                <div className="grid grid-cols-2 gap-2 p-1 bg-amber-50/80 rounded-lg">
+                <div className="grid grid-cols-2 gap-1 rounded-lg bg-violet-50/80 p-1">
                   <button
                     type="button"
                     onClick={() => handleModeChange('theme')}
-                    className={`py-2 px-3 rounded-md text-sm font-medium transition-all ${
+                    className={`rounded-md px-3 py-1.5 text-sm font-medium transition-all ${
                       mode === 'theme'
                         ? 'bg-white text-violet-600 shadow-sm'
                         : 'text-gray-500 hover:text-gray-700'
@@ -539,7 +626,7 @@ export default function HomePage() {
                   <button
                     type="button"
                     onClick={() => handleModeChange('custom')}
-                    className={`py-2 px-3 rounded-md text-sm font-medium transition-all ${
+                    className={`rounded-md px-3 py-1.5 text-sm font-medium transition-all ${
                       mode === 'custom'
                         ? 'bg-white text-violet-600 shadow-sm'
                         : 'text-gray-500 hover:text-gray-700'
@@ -551,13 +638,13 @@ export default function HomePage() {
 
                 {/* 主题选择模式 */}
                 {mode === 'theme' && (
-                  <div className="space-y-4 animate-in fade-in duration-200">
+                  <div className="animate-in fade-in duration-200">
                     <div className="space-y-2">
                       <Label className="text-sm font-medium text-gray-700">主题系列 <span className="text-rose-400">*</span></Label>
                       <select
                         value={series}
                         onChange={(e) => handleSeriesChange(e.target.value)}
-                        className="w-full h-10 px-3 rounded-lg border border-amber-200 bg-white text-sm text-gray-800 focus:outline-none focus:ring-2 focus:ring-violet-200 focus:border-violet-300 transition-all"
+                        className="h-9 w-full rounded-lg border border-amber-200 bg-white px-3 text-sm text-gray-800 transition-all focus:border-violet-300 focus:outline-none focus:ring-2 focus:ring-violet-200"
                       >
                         {SERIES_OPTIONS.map((opt) => (
                           <option key={opt.value} value={opt.value}>
@@ -567,12 +654,6 @@ export default function HomePage() {
                       </select>
                     </div>
 
-                    <div className="p-3 bg-gradient-to-br from-violet-50/60 to-pink-50/60 rounded-lg border border-violet-100">
-                      <p className="text-xs text-gray-600 leading-relaxed">
-                        <span className="font-medium text-violet-600">✨ 智能选题</span><br />
-                        选一个系列，AI 会自动挑选 <span className="font-semibold">{generateCount}</span> 个不同的主物品，每组配不同的角色和场景。
-                      </p>
-                    </div>
                   </div>
                 )}
 
@@ -581,7 +662,7 @@ export default function HomePage() {
                   <div className="space-y-4 animate-in fade-in duration-200">
                     <div className="space-y-2">
                       <Label className="text-sm font-medium text-gray-700">
-                        自定义主题 <span className="text-xs text-gray-400">（最多{OBJECT_MAX_LENGTH}字）</span>
+                        自定义主题 <span className="text-xs text-gray-400">（最多{WORKFLOW_LIMITS.objectMaxLength}字）</span>
                       </Label>
                       <Input
                         value={objectInput.displayValue}
@@ -591,12 +672,11 @@ export default function HomePage() {
                         placeholder="如：苹果、气球、汽车"
                         className="border-amber-200 focus-visible:ring-violet-200 focus-visible:border-violet-300"
                       />
-                      <p className="text-xs text-gray-400">{objectInput.count}/{OBJECT_MAX_LENGTH}</p>
                     </div>
 
                     <div className="space-y-2">
                       <Label className="text-sm font-medium text-gray-700">
-                        主角色 <span className="text-xs text-gray-400">（最多{CHARACTER_MAX_LENGTH}字）</span>
+                        主角色 <span className="text-xs text-gray-400">（最多{WORKFLOW_LIMITS.characterMaxLength}字）</span>
                       </Label>
                       <Input
                         value={characterInput.displayValue}
@@ -606,15 +686,14 @@ export default function HomePage() {
                         placeholder="如：小猫、小女孩、恐龙"
                         className="border-amber-200 focus-visible:ring-violet-200 focus-visible:border-violet-300"
                       />
-                      <p className="text-xs text-gray-400">{characterInput.count}/{CHARACTER_MAX_LENGTH}</p>
-                      <p className="text-xs text-gray-400 leading-relaxed">
+                      <p className="text-xs leading-relaxed text-gray-400 lg:hidden">
                         💡 {CHARACTER_HINT}
                       </p>
                     </div>
 
                     <div className="space-y-2">
                       <Label className="text-sm font-medium text-gray-700">
-                        具体描述 <span className="text-xs text-gray-400">（最多{TOPIC_MAX_LENGTH}字）</span>
+                        具体描述 <span className="text-xs text-gray-400">（最多{WORKFLOW_LIMITS.topicMaxLength}字）</span>
                       </Label>
                       <Input
                         value={topicInput.displayValue}
@@ -624,26 +703,25 @@ export default function HomePage() {
                         placeholder="如：森林里红色的苹果掉了下来"
                         className="border-amber-200 focus-visible:ring-violet-200 focus-visible:border-violet-300"
                       />
-                      <p className="text-xs text-gray-400">{topicInput.count}/{TOPIC_MAX_LENGTH}</p>
-                      <p className="text-xs text-gray-400 leading-relaxed">
+                      <p className="text-xs leading-relaxed text-gray-400 lg:hidden">
                         💡 描述一个具体场景或故事情境，让文案和配图更有画面感
                       </p>
                     </div>
 
-                    <p className="text-xs text-gray-400 -mt-2">
+                    <p className="-mt-2 text-xs text-gray-400 lg:hidden">
                       ⚠️ 自定义主题和主角色请至少填写一个
                     </p>
                   </div>
                 )}
 
-                <div className="h-px bg-gradient-to-r from-transparent via-amber-200 to-transparent" />
+                <div className="h-px bg-violet-100" />
 
                 <div className="space-y-2">
                   <Label className="text-sm font-medium text-gray-700">目标年龄段</Label>
                   <select
                     value={targetAge}
                     onChange={(e) => setTargetAge(e.target.value)}
-                    className="w-full h-10 px-3 rounded-lg border border-amber-200 bg-white text-sm text-gray-800 focus:outline-none focus:ring-2 focus:ring-violet-200 focus:border-violet-300 transition-all"
+                    className="h-9 w-full rounded-lg border border-amber-200 bg-white px-3 text-sm text-gray-800 transition-all focus:border-violet-300 focus:outline-none focus:ring-2 focus:ring-violet-200"
                   >
                     {AGE_OPTIONS.map((opt) => (
                       <option key={opt.value} value={opt.value}>
@@ -653,7 +731,7 @@ export default function HomePage() {
                   </select>
                 </div>
 
-                <div className="flex items-center justify-between p-3 rounded-xl bg-gradient-to-r from-violet-50/50 to-amber-50/50 border border-violet-100/50">
+                <div className="flex items-center justify-between rounded-xl border border-violet-100 bg-gradient-to-r from-violet-50/70 to-pink-50/70 p-2">
                   <div className="flex items-center gap-2">
                     <Image className="w-4 h-4 text-violet-400" />
                     <span className="text-sm font-medium text-gray-700">生成配图</span>
@@ -672,7 +750,7 @@ export default function HomePage() {
                     />
                   </button>
                 </div>
-                <p className="text-xs text-gray-400 -mt-1 leading-relaxed">
+                <p className="-mt-1 text-xs leading-relaxed text-gray-400 lg:hidden">
                   {includeImage ? '已开启，生成完整文案+主视觉配图' : '已关闭，仅生成文案和发布文案，速度更快'}
                 </p>
 
@@ -684,14 +762,14 @@ export default function HomePage() {
                         key={style.value}
                         type="button"
                         onClick={() => setImageStyle(style.value)}
-                        className={`p-2.5 rounded-lg border text-left transition-all ${
+                        className={`rounded-lg border p-2 text-left transition-all ${
                           imageStyle === style.value
                             ? 'border-violet-300 bg-violet-50 ring-2 ring-violet-200'
-                            : 'border-amber-200 bg-white hover:border-violet-200'
+                            : 'border-violet-100 bg-white hover:border-violet-200'
                         }`}
                       >
                         <div className="text-sm font-medium text-gray-800">{style.label}</div>
-                        <div className="text-xs text-gray-500 mt-0.5">{style.description}</div>
+                        <div className="mt-0.5 text-xs text-gray-500 lg:hidden">{style.description}</div>
                       </button>
                     ))}
                   </div>
@@ -709,17 +787,17 @@ export default function HomePage() {
                         type="button"
                         onClick={() => setGenerateCount(num)}
                         disabled={isRunning}
-                        className={`h-10 rounded-lg border text-sm font-medium transition-all ${
+                        className={`h-8 rounded-lg border text-sm font-medium transition-all ${
                           generateCount === num
                             ? 'border-violet-300 bg-violet-50 text-violet-700 ring-2 ring-violet-200'
-                            : 'border-amber-200 bg-white text-gray-600 hover:border-violet-200'
+                            : 'border-violet-100 bg-white text-gray-600 hover:border-violet-200'
                         } disabled:opacity-50`}
                       >
                         {num}
                       </button>
                     ))}
                   </div>
-                  <p className="text-xs text-gray-400">最多生成 6 组不同的文案与配图</p>
+                  <p className="text-xs text-gray-400 lg:hidden">最多生成 6 组不同的文案与配图</p>
                 </div>
 
                 <Button
@@ -730,7 +808,7 @@ export default function HomePage() {
                     (mode === 'theme' && series === '') ||
                     (mode === 'custom' && !objectInput.value.trim() && !characterInput.value.trim())
                   }
-                  className="w-full h-11 bg-gradient-to-r from-violet-500 to-pink-500 hover:from-violet-600 hover:to-pink-600 text-white font-medium rounded-xl shadow-lg shadow-violet-200/50 hover:shadow-violet-300/60 transition-all hover:-translate-y-0.5 disabled:opacity-60 disabled:hover:translate-y-0 disabled:shadow-none"
+                  className="h-11 w-full rounded-xl bg-gradient-to-r from-violet-500 to-pink-500 font-medium text-white shadow-lg shadow-violet-200/50 transition-all hover:-translate-y-0.5 hover:from-violet-600 hover:to-pink-600 disabled:opacity-60 disabled:hover:translate-y-0 disabled:shadow-none"
                 >
                   {isRunning ? (
                     <>
@@ -748,7 +826,7 @@ export default function HomePage() {
             </Card>
 
             {/* 待开发 / 需求收集 */}
-            <Card className="border-dashed border-gray-200 bg-gradient-to-br from-gray-50/60 to-white/40 shadow-sm hover:border-violet-200 hover:from-violet-50/40 transition-all cursor-pointer group">
+            <Card className="cursor-pointer border-dashed border-violet-200 bg-white/60 shadow-sm transition-all hover:border-violet-300 hover:bg-violet-50/40 group lg:hidden">
               <CardContent className="py-2.5 px-3">
                 <div
                   className="flex items-center gap-2.5 cursor-pointer"
@@ -757,8 +835,8 @@ export default function HomePage() {
                     window.location.href = `mailto:${email}?subject=${encodeURIComponent('以渔 - 功能建议')}`;
                   }}
                 >
-                  <div className="w-7 h-7 rounded-lg bg-gradient-to-br from-violet-100 to-pink-100 flex items-center justify-center flex-shrink-0 group-hover:scale-105 transition-transform">
-                    <Lightbulb className="w-3.5 h-3.5 text-violet-500" />
+                  <div className="flex h-7 w-7 flex-shrink-0 items-center justify-center rounded-lg bg-gradient-to-br from-violet-100 to-pink-100 transition-transform group-hover:scale-105">
+                    <Lightbulb className="h-3.5 w-3.5 text-violet-500" />
                   </div>
                   <div className="flex-1 min-w-0">
                     <div className="flex items-center gap-1.5">
@@ -779,9 +857,38 @@ export default function HomePage() {
           </div>
 
           {/* 右侧：输出结果 */}
-          <div className="lg:col-span-8 space-y-4" ref={scrollRef}>
+          <div className="space-y-3 lg:col-start-3" ref={scrollRef}>
+            {workflowFailure && (
+              <div
+                role="alert"
+                className="flex flex-col gap-3 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-red-800 sm:flex-row sm:items-center"
+              >
+                <AlertCircle className="h-5 w-5 flex-shrink-0 text-red-500" />
+                <div className="min-w-0 flex-1">
+                  <p className="text-sm font-semibold">
+                    {WORKFLOW_STEP_NAMES[workflowFailure.step]}失败
+                  </p>
+                  <p className="mt-0.5 text-sm leading-5 text-red-700">
+                    {workflowFailure.message}
+                  </p>
+                </div>
+                {!isRunning && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={runWorkflow}
+                    className="self-start border-red-200 bg-white text-red-700 hover:bg-red-100 sm:self-auto"
+                  >
+                    <RotateCcw className="mr-1.5 h-4 w-4" />
+                    重试
+                  </Button>
+                )}
+              </div>
+            )}
+
             {/* 横向流程图 */}
-            <div className="bg-white/80 backdrop-blur-sm border border-amber-100/60 rounded-2xl shadow-sm px-6 py-4">
+            <div className="rounded-2xl border border-violet-100/70 bg-white/80 px-4 py-3 shadow-sm backdrop-blur-sm">
               <div className="flex items-center justify-between gap-2">
                 {steps.map((step, idx) => (
                   <div key={step.key} className="flex items-center flex-1">
@@ -849,7 +956,7 @@ export default function HomePage() {
                     className={`w-8 h-8 rounded-lg text-sm font-medium transition-all ${
                       currentGroupIndex === idx
                         ? 'bg-gradient-to-r from-violet-500 to-pink-500 text-white shadow-md'
-                        : 'bg-white/80 border border-amber-100 text-gray-600 hover:border-violet-200'
+                        : 'border border-violet-100 bg-white/80 text-gray-600 hover:border-violet-200'
                     }`}
                   >
                     {idx + 1}
@@ -859,24 +966,24 @@ export default function HomePage() {
             )}
 
             <Tabs defaultValue="script" className="w-full">
-              <TabsList className="grid grid-cols-4 mb-4 bg-white/60 p-1 rounded-xl border border-amber-100/60">
+              <TabsList className="mb-4 grid grid-cols-4 rounded-xl border border-violet-100/70 bg-white/60 p-1">
                 <TabsTrigger
                   value="script"
-                  className="data-[state=active]:bg-gradient-to-r data-[state=active]:from-violet-500 data-[state=active]:to-pink-500 data-[state=active]:text-white rounded-lg text-sm"
+                  className="rounded-lg text-sm data-[state=active]:bg-gradient-to-r data-[state=active]:from-violet-500 data-[state=active]:to-pink-500 data-[state=active]:text-white"
                 >
                   <BookOpen className="w-3.5 h-3.5 mr-1.5" />
                   文案
                 </TabsTrigger>
                 <TabsTrigger
                   value="prompt"
-                  className="data-[state=active]:bg-gradient-to-r data-[state=active]:from-violet-500 data-[state=active]:to-pink-500 data-[state=active]:text-white rounded-lg text-sm"
+                  className="rounded-lg text-sm data-[state=active]:bg-gradient-to-r data-[state=active]:from-violet-500 data-[state=active]:to-pink-500 data-[state=active]:text-white"
                 >
                   <Palette className="w-3.5 h-3.5 mr-1.5" />
                   提示词
                 </TabsTrigger>
                 <TabsTrigger
                   value="caption"
-                  className="data-[state=active]:bg-gradient-to-r data-[state=active]:from-violet-500 data-[state=active]:to-pink-500 data-[state=active]:text-white rounded-lg text-sm"
+                  className="rounded-lg text-sm data-[state=active]:bg-gradient-to-r data-[state=active]:from-violet-500 data-[state=active]:to-pink-500 data-[state=active]:text-white"
                 >
                   <Share2 className="w-3.5 h-3.5 mr-1.5" />
                   发布文案
@@ -884,7 +991,7 @@ export default function HomePage() {
                 {includeImage && (
                   <TabsTrigger
                     value="image"
-                    className="data-[state=active]:bg-gradient-to-r data-[state=active]:from-violet-500 data-[state=active]:to-pink-500 data-[state=active]:text-white rounded-lg text-sm"
+                    className="rounded-lg text-sm data-[state=active]:bg-gradient-to-r data-[state=active]:from-violet-500 data-[state=active]:to-pink-500 data-[state=active]:text-white"
                   >
                     <Image className="w-3.5 h-3.5 mr-1.5" />
                     配图
@@ -894,7 +1001,7 @@ export default function HomePage() {
 
               {/* 文案Tab */}
               <TabsContent value="script" className="mt-0">
-                <Card className="border-amber-100/60 bg-white/80 backdrop-blur-sm shadow-sm min-h-[500px]">
+                <Card className="min-h-[500px] border-violet-100/70 bg-white/85 shadow-sm backdrop-blur-sm">
                   <CardContent className="pt-5">
                     {currentGroup?.scriptData ? (
                       <div className="space-y-5">
@@ -948,7 +1055,7 @@ export default function HomePage() {
                             {currentGroup.scriptData.sentences?.map((s) => (
                               <div
                                 key={s.index}
-                                className="p-3 rounded-xl bg-gradient-to-r from-violet-50/80 to-pink-50/80 border border-violet-100/60"
+                                className="rounded-xl border border-violet-100/60 bg-gradient-to-r from-violet-50/80 to-pink-50/80 p-3"
                               >
                                 <div className="group flex items-start justify-between gap-2 min-w-0">
                                   <div className="min-w-0 flex-1">
@@ -1013,13 +1120,13 @@ export default function HomePage() {
 
               {/* 提示词Tab */}
               <TabsContent value="prompt" className="mt-0">
-                <Card className="border-amber-100/60 bg-white/80 backdrop-blur-sm shadow-sm min-h-[500px]">
+                <Card className="min-h-[500px] border-violet-100/70 bg-white/85 shadow-sm backdrop-blur-sm">
                   <CardContent className="pt-5">
                     {currentGroup?.promptData ? (
                       <div className="space-y-4">
                         <div>
                           <h3 className="text-sm font-semibold text-gray-700 mb-2">画面描述</h3>
-                          <p className="text-sm text-gray-600 leading-relaxed bg-amber-50/50 p-3 rounded-lg border border-amber-100">
+                          <p className="rounded-lg border border-amber-100 bg-amber-50/50 p-3 text-sm leading-relaxed text-gray-600">
                             {currentGroup.promptData.scene_description}
                           </p>
                         </div>
@@ -1063,12 +1170,12 @@ export default function HomePage() {
 
               {/* 配图Tab */}
               <TabsContent value="image" className="mt-0">
-                <Card className="border-amber-100/60 bg-white/80 backdrop-blur-sm shadow-sm min-h-[500px]">
+                <Card className="min-h-[500px] border-violet-100/70 bg-white/85 shadow-sm backdrop-blur-sm">
                   <CardContent className="pt-5">
                     {currentGroup?.imageUrl ? (
                       <div className="space-y-4">
                         <div className="flex justify-center">
-                          <div className="relative w-64 rounded-2xl overflow-hidden shadow-2xl shadow-violet-200/50 border-4 border-white">
+                          <div className="relative w-64 overflow-hidden rounded-2xl border-4 border-white shadow-2xl shadow-violet-200/50">
                             <img
                               src={currentGroup.imageUrl}
                               alt="生成的主视觉图"
@@ -1103,7 +1210,7 @@ export default function HomePage() {
                                 window.open(currentGroup.imageUrl, '_blank');
                               }
                             }}
-                            className="rounded-full bg-gradient-to-r from-violet-500 to-pink-500 text-white border-0 hover:from-violet-600 hover:to-pink-600"
+                            className="rounded-full border-0 bg-gradient-to-r from-violet-500 to-pink-500 text-white hover:from-violet-600 hover:to-pink-600"
                           >
                             下载图片
                           </Button>
@@ -1114,7 +1221,7 @@ export default function HomePage() {
                       </div>
                     ) : steps.find((s) => s.key === 'image')?.status === 'running' ? (
                       <div className="h-[400px] flex flex-col items-center justify-center">
-                        <div className="w-20 h-20 rounded-full bg-gradient-to-br from-violet-200 to-pink-200 flex items-center justify-center mb-4 animate-pulse">
+                        <div className="mb-4 flex h-20 w-20 items-center justify-center rounded-full bg-gradient-to-br from-violet-200 to-pink-200 animate-pulse">
                           <Image className="w-8 h-8 text-white" />
                         </div>
                         <p className="text-sm text-gray-600 font-medium">正在生成配图...</p>
@@ -1133,12 +1240,12 @@ export default function HomePage() {
 
               {/* 发布文案Tab */}
               <TabsContent value="caption" className="mt-0">
-                <Card className="border-amber-100/60 bg-white/80 backdrop-blur-sm shadow-sm min-h-[500px]">
+                <Card className="min-h-[500px] border-violet-100/70 bg-white/85 shadow-sm backdrop-blur-sm">
                   <CardContent className="pt-5">
                     {currentGroup?.captionData ? (
                       <div className="space-y-4">
                         {/* 抖音 */}
-                        <div className="p-4 rounded-xl bg-gradient-to-br from-rose-50 to-orange-50 border border-rose-100">
+                        <div className="rounded-xl border border-rose-100 bg-gradient-to-br from-rose-50 to-orange-50 p-4">
                           <h3 className="text-sm font-semibold text-rose-600 mb-2 flex items-center gap-2">
                             <span className="w-2 h-2 rounded-full bg-rose-500" />
                             抖音
@@ -1159,7 +1266,7 @@ export default function HomePage() {
                         </div>
 
                         {/* 小红书 */}
-                        <div className="p-4 rounded-xl bg-gradient-to-br from-red-50 to-pink-50 border border-red-100">
+                        <div className="rounded-xl border border-red-100 bg-gradient-to-br from-red-50 to-pink-50 p-4">
                           <h3 className="text-sm font-semibold text-red-500 mb-2 flex items-center gap-2">
                             <span className="w-2 h-2 rounded-full bg-red-500" />
                             小红书
@@ -1197,9 +1304,39 @@ export default function HomePage() {
                 </Card>
               </TabsContent>
             </Tabs>
+
+            <Card className="group hidden cursor-pointer border-dashed border-violet-200 bg-white/60 shadow-sm transition-all hover:border-violet-300 hover:bg-violet-50/40 lg:block">
+              <CardContent className="px-3 py-2.5">
+                <div
+                  className="flex cursor-pointer items-center gap-2.5"
+                  onClick={() => {
+                    const email = 'feedback@example.com';
+                    window.location.href = `mailto:${email}?subject=${encodeURIComponent('以渔 - 功能建议')}`;
+                  }}
+                >
+                  <div className="flex h-7 w-7 flex-shrink-0 items-center justify-center rounded-lg bg-gradient-to-br from-violet-100 to-pink-100 transition-transform group-hover:scale-105">
+                    <Lightbulb className="h-3.5 w-3.5 text-violet-500" />
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-1.5">
+                      <span className="text-xs font-semibold text-gray-600">待开发功能</span>
+                      <span className="rounded-full bg-violet-100 px-1 py-0.5 text-[9px] font-medium text-violet-600">规划中</span>
+                    </div>
+                    <p className="mt-0.5 truncate text-[11px] text-gray-400">有想要的功能？告诉我</p>
+                  </div>
+                  <ChevronRight className="h-3.5 w-3.5 text-gray-300" />
+                </div>
+              </CardContent>
+            </Card>
           </div>
         </div>
       </main>
+
+      <WorkflowHistory
+        open={historyOpen}
+        onOpenChange={setHistoryOpen}
+        onLoad={handleLoadHistory}
+      />
 
       {/* 底部 */}
       <footer className="mt-8 pb-6 text-center">

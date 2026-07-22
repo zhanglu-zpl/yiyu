@@ -1,4 +1,68 @@
-# projects
+# 以渔 · 视频/绘本素材生成工作流
+
+Next.js 16 全栈应用。登录、用户配置、生成任务和生成结果均由服务端处理并保存到 PostgreSQL；浏览器通过 `HttpOnly` Cookie 维持登录会话。
+
+## 本地启动
+
+1. 准备 PostgreSQL 数据库（PostgreSQL 14 或更高版本）。
+2. 将 `.env.example` 复制为 `.env.local`，填写 `DATABASE_URL` 和 Coze 模型服务配置。
+3. 初始化数据库并启动应用：
+
+```bash
+pnpm install
+pnpm run db:migrate
+pnpm run dev
+```
+
+默认访问地址为 `http://localhost:5000`。首次打开后创建账号即可使用。
+
+## 生产部署
+
+部署环境至少需要配置：
+
+- `DATABASE_URL`：PostgreSQL 连接字符串，仅服务端可见。
+- `DATABASE_SSL`：云数据库通常保持默认；本地无 TLS 时设为 `false`。
+- `DEEPSEEK_API_KEY`：文案、生图提示词和发布文案使用的 DeepSeek 官方 API Key。
+- `DEEPSEEK_BASE_URL`、`DEEPSEEK_MODEL`：默认使用 `https://api.deepseek.com` 和 `deepseek-chat`。
+- `ARK_API_KEY`：开启配图时需要的火山方舟 API Key。
+- `ARK_BASE_URL`、`SEEDREAM_MODEL`：Seedream 图片服务地址和模型名。
+- `MODEL_REQUEST_TIMEOUT_MS`：单次模型请求超时，默认 `120000` 毫秒。
+
+每次发布前执行 `pnpm run db:migrate`。迁移脚本是幂等的，可重复执行。
+
+### 创建 Staff 账号
+
+公开注册始终创建普通 `user`，不能从浏览器指定 `staff`。在服务端临时配置以下环境变量：
+
+```bash
+STAFF_NAME=运营人员
+STAFF_EMAIL=staff@example.com
+STAFF_PASSWORD=请使用高强度密码
+```
+
+然后执行：
+
+```bash
+pnpm run db:migrate
+pnpm run staff:create
+```
+
+该命令会创建 staff，或把相同邮箱的已有账号提升为 staff。成功后删除 `STAFF_PASSWORD`。staff 使用邮箱和密码登录后直接进入工作台。
+
+昵称在数据库中大小写不敏感且全局唯一。已有数据库如果存在重复昵称，需要先处理重复数据，再执行迁移。
+
+## 服务端接口
+
+- `POST /api/auth/register`：注册并创建会话。
+- `POST /api/auth/login`：登录。
+- `POST /api/auth/logout`：退出。
+- `GET /api/auth/me`：读取当前用户。
+- `GET|PUT /api/settings`：读取或保存当前用户配置。
+- `GET|DELETE /api/workflows`：查询或删除生成历史。
+- `POST /api/workflow`：登录后运行 SSE 生成工作流，并逐步持久化结果。
+- `GET /api/health`：检查服务和数据库连接状态。
+
+密码使用 `scrypt` 加盐哈希；原始密码和原始会话令牌都不会写入数据库。
 
 这是一个基于 [Next.js 16](https://nextjs.org) + [shadcn/ui](https://ui.shadcn.com) 的全栈应用项目，由扣子编程 CLI 创建。
 

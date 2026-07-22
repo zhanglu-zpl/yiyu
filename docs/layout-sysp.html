@@ -1,0 +1,235 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>以渔首屏布局草图</title>
+    <style>
+      :root {
+        --ink: #332b3f;
+        --muted: #7d748b;
+        --line: #eadff7;
+        --violet: #8b5cf6;
+        --pink: #ec4899;
+        --paper: rgba(255, 255, 255, 0.86);
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        min-height: 100vh;
+        background:
+          radial-gradient(circle at top left, rgba(251, 191, 36, 0.2), transparent 32rem),
+          linear-gradient(135deg, #fff8ec 0%, #f8f2ff 55%, #effdf9 100%);
+        color: var(--ink);
+        font-family: "Microsoft YaHei", sans-serif;
+      }
+      .wrap {
+        max-width: 1180px;
+        margin: 0 auto;
+        padding: 28px;
+      }
+      h1 {
+        margin: 0 0 8px;
+        font-size: 28px;
+      }
+      .intro {
+        margin: 0 0 22px;
+        color: var(--muted);
+      }
+      .grid {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 22px;
+      }
+      .option {
+        border: 1px solid var(--line);
+        border-radius: 16px;
+        background: var(--paper);
+        box-shadow: 0 18px 50px rgba(103, 74, 135, 0.14);
+        overflow: hidden;
+      }
+      .option h2 {
+        margin: 0;
+        padding: 16px 18px;
+        font-size: 18px;
+        border-bottom: 1px solid var(--line);
+      }
+      .mock {
+        display: grid;
+        grid-template-columns: 58px 34% 1fr;
+        gap: 12px;
+        min-height: 520px;
+        padding: 14px;
+      }
+      .rail {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        border-radius: 14px;
+        background: linear-gradient(180deg, var(--violet), var(--pink));
+        color: white;
+        font-weight: 800;
+        writing-mode: vertical-rl;
+        letter-spacing: 0.18em;
+      }
+      .form,
+      .result {
+        border: 1px solid var(--line);
+        border-radius: 14px;
+        background: rgba(255, 255, 255, 0.75);
+        padding: 12px;
+      }
+      .field {
+        height: 34px;
+        margin-bottom: 8px;
+        border-radius: 9px;
+        background: #f7f1ff;
+      }
+      .chips {
+        display: grid;
+        grid-template-columns: repeat(3, 1fr);
+        gap: 6px;
+        margin: 8px 0;
+      }
+      .chip {
+        height: 28px;
+        border-radius: 8px;
+        background: #fff;
+        border: 1px solid var(--line);
+      }
+      .btn {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        height: 42px;
+        margin-top: 10px;
+        border-radius: 12px;
+        color: white;
+        font-size: 15px;
+        font-weight: 700;
+        background: linear-gradient(90deg, var(--violet), var(--pink));
+      }
+      .bar {
+        height: 54px;
+        margin-bottom: 12px;
+        border-radius: 13px;
+        background: #fff;
+        border: 1px solid var(--line);
+      }
+      .panel {
+        height: 410px;
+        border-radius: 13px;
+        background: linear-gradient(180deg, #fff, #f8f5ff);
+        border: 1px solid var(--line);
+      }
+      .note {
+        padding: 0 18px 18px;
+        color: var(--muted);
+        font-size: 14px;
+        line-height: 1.7;
+      }
+      .compact .mock {
+        grid-template-columns: 48px 30% 1fr;
+        min-height: 480px;
+      }
+      .compact .field {
+        height: 30px;
+        margin-bottom: 6px;
+      }
+      .compact .chip {
+        height: 24px;
+      }
+      @media (max-width: 900px) {
+        .grid {
+          grid-template-columns: 1fr;
+        }
+        .mock,
+        .compact .mock {
+          grid-template-columns: 44px 1fr;
+        }
+        .result {
+          grid-column: 1 / -1;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <main class="wrap">
+      <h1>首屏布局草图</h1>
+      <p class="intro">目标：生成按钮进入首屏，左侧表单更短，标题改成左侧竖排，占宽尽量少。</p>
+      <section class="grid">
+        <article class="option">
+          <h2>A. 推荐 PC：左侧竖向品牌栏 + 紧凑参数栏 + 宽结果区</h2>
+          <div class="mock compact">
+            <div class="rail">以渔工作流</div>
+            <div class="form">
+              <div class="field"></div>
+              <div class="field"></div>
+              <div class="field"></div>
+              <div class="field"></div>
+              <div class="chips">
+                <div class="chip"></div><div class="chip"></div><div class="chip"></div>
+                <div class="chip"></div><div class="chip"></div><div class="chip"></div>
+              </div>
+              <div class="chips">
+                <div class="chip"></div><div class="chip"></div><div class="chip"></div>
+              </div>
+              <div class="btn">开始生成</div>
+            </div>
+            <div class="result">
+              <div class="bar"></div>
+              <div class="panel"></div>
+            </div>
+          </div>
+          <p class="note">PC 端推荐这个。标题栏变成 48-64px 窄竖栏，参数栏控制在约 340-380px，右侧结果区吃掉主要宽度。生成按钮固定出现在参数栏底部首屏内。</p>
+        </article>
+        <article class="option">
+          <h2>B. 手机优先：窄品牌栏 + 表单分组折叠</h2>
+          <div class="mock">
+            <div class="rail">以渔</div>
+            <div class="form">
+              <div class="field"></div>
+              <div class="field"></div>
+              <div class="chips">
+                <div class="chip"></div><div class="chip"></div><div class="chip"></div>
+              </div>
+              <div class="field"></div>
+              <div class="btn">开始生成</div>
+            </div>
+            <div class="result">
+              <div class="bar"></div>
+              <div class="panel"></div>
+            </div>
+          </div>
+          <p class="note">这个更适合手机。PC 端如果也这样做，会显得太空，右侧区域利用率不够好。</p>
+        </article>
+      </section>
+      <section style="margin-top:22px;border:1px solid var(--line);border-radius:16px;background:var(--paper);padding:18px;box-shadow:0 18px 50px rgba(103,74,135,.12)">
+        <h2 style="padding:0;border:0;margin:0 0 12px">PC 落地建议</h2>
+        <div style="display:grid;grid-template-columns:64px 360px 1fr;gap:14px;min-height:380px">
+          <div class="rail">以渔素材</div>
+          <div class="form">
+            <div class="field"></div>
+            <div class="field"></div>
+            <div class="field"></div>
+            <div class="chips">
+              <div class="chip"></div><div class="chip"></div><div class="chip"></div>
+              <div class="chip"></div><div class="chip"></div><div class="chip"></div>
+            </div>
+            <div class="chips">
+              <div class="chip"></div><div class="chip"></div><div class="chip"></div>
+            </div>
+            <div class="btn">开始生成</div>
+          </div>
+          <div class="result">
+            <div class="bar"></div>
+            <div class="panel"></div>
+          </div>
+        </div>
+        <p class="note" style="padding:12px 0 0;margin:0">桌面端保留三列：品牌竖栏只承担识别，参数栏承担操作，结果区承担阅读和复制。后续标题最多 6 个字时，竖排刚好合适。</p>
+      </section>
+    </main>
+  </body>
+</html>
